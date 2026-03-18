@@ -16,3 +16,8 @@ add_executable(test_tool_registry test_tool_registry.cpp)
 target_link_libraries(test_tool_registry PRIVATE cortex_core GTest::gtest_main)
 add_test(NAME test_tool_registry COMMAND test_tool_registry)
 set_tests_properties(test_tool_registry PROPERTIES LABELS "user-tests")
+
+add_executable(test_admission test_admission.cpp)
+target_link_libraries(test_admission PRIVATE cortex_core GTest::gtest_main)
+add_test(NAME test_admission COMMAND test_admission)
+set_tests_properties(test_admission PROPERTIES LABELS "user-tests")

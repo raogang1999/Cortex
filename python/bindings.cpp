@@ -155,6 +155,33 @@ PYBIND11_MODULE(cortex_py, m) {
                    + " success=" + (r.success() ? "True" : "False") + ">";
         });
 
+    // ── ToolRequest ──
+    py::class_<cortex::ToolRequest>(m, "ToolRequest")
+        .def(py::init<>())
+        .def(py::init([](const std::string& agent_id,
+                         const std::string& tool_name,
+                         const std::string& command,
+                         std::vector<std::string> args,
+                         int timeout_ms) {
+            cortex::ToolRequest req;
+            req.agent_id = agent_id;
+            req.tool_name = tool_name;
+            req.command = command;
+            req.args = std::move(args);
+            req.timeout = std::chrono::milliseconds(timeout_ms);
+            return req;
+        }), py::arg("agent_id"), py::arg("tool_name"),
+            py::arg("command"), py::arg("args") = std::vector<std::string>{},
+            py::arg("timeout_ms") = 30000)
+        .def_readwrite("agent_id", &cortex::ToolRequest::agent_id)
+        .def_readwrite("tool_name", &cortex::ToolRequest::tool_name)
+        .def_readwrite("command", &cortex::ToolRequest::command)
+        .def_readwrite("args", &cortex::ToolRequest::args)
+        .def("__repr__", [](const cortex::ToolRequest& r) {
+            return "<ToolRequest agent='" + r.agent_id
+                   + "' tool='" + r.tool_name + "'>";
+        });
+
     // ── ToolRegistry ──
     py::class_<cortex::ToolRegistry>(m, "ToolRegistry")
         .def(py::init<>())
@@ -197,6 +224,7 @@ PYBIND11_MODULE(cortex_py, m) {
     py::class_<cortex::Runtime>(m, "Runtime")
         .def(py::init<cortex::RuntimeConfig>(),
              py::arg("config") = cortex::RuntimeConfig{})
+        // Phase 1 — 工具管理
         .def("register_tool", &cortex::Runtime::register_tool,
              py::arg("tool"),
              py::call_guard<py::gil_scoped_release>())
@@ -214,6 +242,43 @@ PYBIND11_MODULE(cortex_py, m) {
              py::call_guard<py::gil_scoped_release>())
         .def("list_tools", &cortex::Runtime::list_tools,
              py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 3 — Agent 准入管理
+        .def("register_agent", &cortex::Runtime::register_agent,
+             py::arg("agent_id"), py::arg("quota") = cortex::AgentQuota{},
+             py::call_guard<py::gil_scoped_release>())
+        .def("unregister_agent", &cortex::Runtime::unregister_agent,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("acquire_slot", &cortex::Runtime::acquire_slot,
+             py::arg("agent_id"), py::arg("type"),
+             py::arg("timeout") = std::chrono::milliseconds{5000},
+             py::call_guard<py::gil_scoped_release>())
+        .def("release_slot", &cortex::Runtime::release_slot,
+             py::arg("agent_id"), py::arg("type"),
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 3 — 工具执行
+        .def("exec_tool", &cortex::Runtime::exec_tool,
+             py::arg("request"),
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 3 — 冻结/恢复
+        .def("freeze_agent", &cortex::Runtime::freeze_agent,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("unfreeze_agent", &cortex::Runtime::unfreeze_agent,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 3 — 查询
+        .def("active_tool_count",
+             py::overload_cast<>(&cortex::Runtime::active_tool_count, py::const_),
+             py::call_guard<py::gil_scoped_release>())
+        .def("active_tool_count_for",
+             py::overload_cast<const std::string&>(
+                 &cortex::Runtime::active_tool_count, py::const_),
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("admission_queue_depth",
+             &cortex::Runtime::admission_queue_depth,
              py::call_guard<py::gil_scoped_release>())
         .def("__repr__", [](const cortex::Runtime&) {
             return "<cortex.Runtime>";

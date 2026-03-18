@@ -244,3 +244,86 @@ class TestGIL:
 
         speedup = serial / parallel
         assert speedup > 1.2, f"GIL not released: speedup={speedup:.2f}x"
+
+
+# ── Phase 3: ToolRequest 绑定 ──
+
+class TestToolRequest:
+    def test_default_construct(self):
+        req = cortex_py.ToolRequest()
+        assert req.agent_id == ""
+        assert req.tool_name == ""
+        assert req.command == ""
+
+    def test_named_construct(self):
+        req = cortex_py.ToolRequest(
+            agent_id="coder",
+            tool_name="python",
+            command="/usr/bin/python3",
+            args=["-c", "print('hi')"],
+            timeout_ms=5000,
+        )
+        assert req.agent_id == "coder"
+        assert req.tool_name == "python"
+        assert req.args == ["-c", "print('hi')"]
+
+    def test_repr(self):
+        req = cortex_py.ToolRequest("a", "t", "/bin/t")
+        assert "ToolRequest" in repr(req)
+
+
+# ── Phase 3: Runtime 准入管理绑定 ──
+
+class TestRuntimeAdmission:
+    def setup_method(self):
+        cfg = cortex_py.RuntimeConfig()
+        cfg.global_tool_limit = 4
+        cfg.global_llm_limit = 2
+        self.rt = cortex_py.Runtime(cfg)
+
+    def test_register_and_query(self):
+        self.rt.register_agent("a", cortex_py.AgentQuota(2, 1, 0))
+        # 注册后 queue_depth 应为 0
+        assert self.rt.admission_queue_depth() == 0
+
+    def test_acquire_and_release_slot(self):
+        self.rt.register_agent("a", cortex_py.AgentQuota(2, 1, 0))
+        ok = self.rt.acquire_slot("a", cortex_py.ResourceType.Tool)
+        assert ok is True
+        # active count > 0 (via admission, not executor)
+        self.rt.release_slot("a", cortex_py.ResourceType.Tool)
+
+    def test_unregistered_agent_raises(self):
+        with pytest.raises(cortex_py.AgentNotRegisteredError):
+            self.rt.acquire_slot("ghost", cortex_py.ResourceType.Tool)
+
+    def test_active_tool_count(self):
+        assert self.rt.active_tool_count() == 0
+
+    def test_unregister_agent(self):
+        self.rt.register_agent("a")
+        self.rt.unregister_agent("a")
+        with pytest.raises(cortex_py.AgentNotRegisteredError):
+            self.rt.acquire_slot("a", cortex_py.ResourceType.Tool)
+
+
+# ── Phase 3: Runtime exec_tool 异常路径 ──
+
+class TestRuntimeExecToolErrors:
+    def setup_method(self):
+        self.rt = cortex_py.Runtime()
+        self.rt.register_tool(
+            cortex_py.ToolDescriptor("python", "/usr/bin/python3"))
+        self.rt.register_agent("coder", cortex_py.AgentQuota(2, 1, 0))
+
+    def test_access_denied(self):
+        """未授权 Agent 调用工具 → AccessDeniedError"""
+        req = cortex_py.ToolRequest("coder", "python", "/usr/bin/python3")
+        with pytest.raises(cortex_py.AccessDeniedError, match="denied"):
+            self.rt.exec_tool(req)
+
+    def test_tool_not_found(self):
+        """工具未注册 → AccessDeniedError (check_access fails first)"""
+        req = cortex_py.ToolRequest("coder", "nonexistent", "/bin/nope")
+        with pytest.raises(cortex_py.AccessDeniedError):
+            self.rt.exec_tool(req)

@@ -26,6 +26,8 @@ add_subdirectory(libs/nexus-async)   # target: nexus_async
 # ---- Cortex 核心库 ----
 add_library(cortex_core STATIC
     src/tool_registry.cpp
+    src/admission_controller.cpp
+    src/tool_executor.cpp
     src/runtime.cpp
 )
 
