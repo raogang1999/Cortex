@@ -1,0 +1,18 @@
+# Cortex tests — Phase 1 开始添加测试文件
+# GoogleTest via FetchContent
+include(FetchContent)
+
+FetchContent_Declare(
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG v1.14.0
+)
+
+set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+
+# ---- 用户态测试（不需要 root）----
+add_executable(test_tool_registry test_tool_registry.cpp)
+target_link_libraries(test_tool_registry PRIVATE cortex_core GTest::gtest_main)
+add_test(NAME test_tool_registry COMMAND test_tool_registry)
+set_tests_properties(test_tool_registry PROPERTIES LABELS "user-tests")
