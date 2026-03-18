@@ -5,11 +5,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)   # pybind11 .so 需要所有静态库 -fPIC
 
 # ---- 选项 ----
 option(CORTEX_BUILD_TESTS "Build Cortex tests" ON)
 option(CORTEX_BUILD_EXAMPLES "Build Cortex learning examples" ON)
 option(CORTEX_BUILD_BENCHMARKS "Build Cortex benchmarks" OFF)
+option(CORTEX_BUILD_PYTHON "Build pybind11 Python binding" ON)
 
 # ---- 子库：关闭 Cell / Nexus 自身的测试和示例 ----
 set(CELL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -43,6 +45,25 @@ target_link_libraries(cortex_core
 
 if(NOT MSVC)
     target_compile_options(cortex_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ---- Python binding (pybind11) ----
+if(CORTEX_BUILD_PYTHON)
+    include(FetchContent)
+    FetchContent_Declare(
+        pybind11
+        GIT_REPOSITORY https://github.com/pybind/pybind11.git
+        GIT_TAG v2.12.0
+    )
+    FetchContent_MakeAvailable(pybind11)
+
+    pybind11_add_module(cortex_py python/bindings.cpp)
+    target_link_libraries(cortex_py PRIVATE cortex_core)
+
+    # 将 .so 输出到 build 目录下方便 import
+    set_target_properties(cortex_py PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/python"
+    )
 endif()
 
 # ---- 测试 ----

@@ -1,0 +1,246 @@
+"""test_binding.py — pybind11 绑定层测试
+
+测试 cortex_py 模块的类型、枚举、类、异常映射。
+"""
+
+import threading
+import time
+
+import pytest
+
+import cortex_py
+
+
+# ── 模块元数据 ──
+
+class TestModuleMeta:
+    def test_version(self):
+        assert cortex_py.__version__ == "0.1.0"
+
+    def test_module_docstring(self):
+        assert "Cortex" in cortex_py.__doc__
+
+
+# ── 枚举 ──
+
+class TestEnums:
+    def test_resource_type_values(self):
+        assert cortex_py.ResourceType.Tool is not None
+        assert cortex_py.ResourceType.LLM is not None
+        assert cortex_py.ResourceType.Tool != cortex_py.ResourceType.LLM
+
+    def test_tool_concurrency_values(self):
+        assert cortex_py.ToolConcurrency.Shared is not None
+        assert cortex_py.ToolConcurrency.Exclusive is not None
+
+
+# ── ToolDescriptor ──
+
+class TestToolDescriptor:
+    def test_default_construct(self):
+        td = cortex_py.ToolDescriptor()
+        assert td.name == ""
+        assert td.command_template == ""
+        assert td.concurrency == cortex_py.ToolConcurrency.Shared
+
+    def test_named_construct(self):
+        td = cortex_py.ToolDescriptor("python", "/usr/bin/python3")
+        assert td.name == "python"
+        assert td.command_template == "/usr/bin/python3"
+        assert td.concurrency == cortex_py.ToolConcurrency.Shared
+
+    def test_exclusive_construct(self):
+        td = cortex_py.ToolDescriptor(
+            "editor", "/usr/bin/vim", cortex_py.ToolConcurrency.Exclusive)
+        assert td.concurrency == cortex_py.ToolConcurrency.Exclusive
+
+    def test_readwrite(self):
+        td = cortex_py.ToolDescriptor()
+        td.name = "bash"
+        td.command_template = "/bin/bash"
+        assert td.name == "bash"
+
+    def test_repr(self):
+        td = cortex_py.ToolDescriptor("test", "/bin/test")
+        assert "test" in repr(td)
+
+
+# ── AgentQuota ──
+
+class TestAgentQuota:
+    def test_defaults(self):
+        q = cortex_py.AgentQuota()
+        assert q.max_concurrent_tools == 4
+        assert q.max_concurrent_llm == 2
+        assert q.priority == 0
+
+    def test_custom(self):
+        q = cortex_py.AgentQuota(
+            max_concurrent_tools=8, max_concurrent_llm=4, priority=10)
+        assert q.max_concurrent_tools == 8
+        assert q.max_concurrent_llm == 4
+        assert q.priority == 10
+
+    def test_repr(self):
+        q = cortex_py.AgentQuota()
+        assert "AgentQuota" in repr(q)
+
+
+# ── ToolResult ──
+
+class TestToolResult:
+    def test_default(self):
+        r = cortex_py.ToolResult()
+        assert r.exit_code == -1
+        assert not r.success()
+
+    def test_readwrite(self):
+        r = cortex_py.ToolResult()
+        r.agent_id = "coder"
+        r.tool_name = "python"
+        r.exit_code = 0
+        r.stdout_data = "hello"
+        assert r.agent_id == "coder"
+        assert r.stdout_data == "hello"
+
+    def test_repr(self):
+        r = cortex_py.ToolResult()
+        r.tool_name = "bash"
+        assert "bash" in repr(r)
+
+
+# ── ToolRegistry ──
+
+class TestToolRegistry:
+    def setup_method(self):
+        self.reg = cortex_py.ToolRegistry()
+
+    def test_register_and_count(self):
+        assert self.reg.tool_count() == 0
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("python", "/usr/bin/python3"))
+        assert self.reg.tool_count() == 1
+
+    def test_grant_and_check(self):
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("bash", "/bin/bash"))
+        self.reg.grant("agent_a", "bash")
+        assert self.reg.check_access("agent_a", "bash")
+        assert not self.reg.check_access("agent_b", "bash")
+
+    def test_revoke(self):
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("curl", "/usr/bin/curl"))
+        self.reg.grant("a", "curl")
+        self.reg.revoke("a", "curl")
+        assert not self.reg.check_access("a", "curl")
+
+    def test_list_tools(self):
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("t1", "/bin/t1"))
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("t2", "/bin/t2"))
+        self.reg.grant("x", "t1")
+        self.reg.grant("x", "t2")
+        tools = sorted(self.reg.list_tools("x"))
+        assert tools == ["t1", "t2"]
+
+    def test_unregister(self):
+        self.reg.register_tool(
+            cortex_py.ToolDescriptor("rm_me", "/bin/rm"))
+        self.reg.unregister_tool("rm_me")
+        assert self.reg.tool_count() == 0
+
+    def test_repr(self):
+        assert "ToolRegistry" in repr(self.reg)
+
+
+# ── Runtime ──
+
+class TestRuntime:
+    def test_basic_workflow(self):
+        rt = cortex_py.Runtime()
+        rt.register_tool(
+            cortex_py.ToolDescriptor("python", "/usr/bin/python3"))
+        rt.grant_tool("coder", "python")
+        assert rt.check_tool_access("coder", "python")
+        assert rt.list_tools("coder") == ["python"]
+
+    def test_custom_config(self):
+        cfg = cortex_py.RuntimeConfig()
+        cfg.thread_pool_size = 8
+        rt = cortex_py.Runtime(cfg)
+        assert repr(rt) == "<cortex.Runtime>"
+
+    def test_revoke(self):
+        rt = cortex_py.Runtime()
+        rt.register_tool(cortex_py.ToolDescriptor("x", "/x"))
+        rt.grant_tool("a", "x")
+        rt.revoke_tool("a", "x")
+        assert not rt.check_tool_access("a", "x")
+
+
+# ── 异常映射 ──
+
+class TestExceptions:
+    def test_tool_not_found(self):
+        reg = cortex_py.ToolRegistry()
+        with pytest.raises(cortex_py.ToolNotFoundError, match="not found"):
+            reg.grant("a", "nonexistent")
+
+    def test_tool_not_found_is_cortex_error(self):
+        reg = cortex_py.ToolRegistry()
+        with pytest.raises(cortex_py.CortexError):
+            reg.grant("a", "nonexistent")
+
+    def test_cortex_error_is_runtime_error(self):
+        reg = cortex_py.ToolRegistry()
+        with pytest.raises(RuntimeError):
+            reg.grant("a", "nonexistent")
+
+    def test_exception_hierarchy(self):
+        """验证异常层次：ToolNotFoundError → CortexError → RuntimeError"""
+        assert issubclass(cortex_py.ToolNotFoundError,
+                          cortex_py.CortexError)
+        assert issubclass(cortex_py.CortexError, RuntimeError)
+
+    def test_all_exception_types_exist(self):
+        for name in ["CortexError", "AccessDeniedError",
+                     "ToolNotFoundError", "QuotaTimeoutError",
+                     "AgentNotRegisteredError", "ToolConflictError"]:
+            assert hasattr(cortex_py, name)
+
+
+# ── GIL 释放 ──
+
+class TestGIL:
+    def test_gil_released_during_cpp_work(self):
+        """验证 C++ 方法释放 GIL，允许 Python 线程并行"""
+        results = []
+
+        def py_work():
+            start = time.monotonic()
+            sum(range(5_000_000))
+            results.append(("py", time.monotonic() - start))
+
+        def cpp_work():
+            start = time.monotonic()
+            cortex_py._test_gil_release(100)
+            results.append(("cpp", time.monotonic() - start))
+
+        # 串行
+        cpp_work()
+        py_work()
+        serial = sum(r[1] for r in results)
+
+        # 并行
+        results.clear()
+        t1 = threading.Thread(target=cpp_work)
+        t2 = threading.Thread(target=py_work)
+        start = time.monotonic()
+        t1.start(); t2.start()
+        t1.join(); t2.join()
+        parallel = time.monotonic() - start
+
+        speedup = serial / parallel
+        assert speedup > 1.2, f"GIL not released: speedup={speedup:.2f}x"

@@ -1,0 +1,231 @@
+/// @file python/bindings.cpp
+/// @brief pybind11 绑定 — 将 Cortex C++ API 暴露给 Python
+///
+/// 设计原则：
+///   1. 最小暴露面 — 只暴露 Python 侧需要的接口
+///   2. 异常映射 — C++ CortexError 层次 → Python 异常层次
+///   3. GIL 管理 — 纯 C++ 计算的方法释放 GIL
+
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>           // std::string, std::vector 自动转换
+#include <pybind11/chrono.h>        // std::chrono::milliseconds 自动转换
+
+#include <cortex/errors.hpp>
+#include <cortex/runtime.hpp>
+#include <cortex/tool_registry.hpp>
+#include <cortex/types.hpp>
+
+#include <thread>  // for _test_gil_release
+
+namespace py = pybind11;
+
+// ── 异常映射 ──
+// 建立 Python 侧的异常层次：
+//   cortex_py.CortexError (继承 RuntimeError)
+//     ├── cortex_py.AccessDeniedError
+//     ├── cortex_py.ToolNotFoundError
+//     ├── cortex_py.QuotaTimeoutError
+//     ├── cortex_py.AgentNotRegisteredError
+//     └── cortex_py.ToolConflictError
+
+static PyObject* s_cortex_error = nullptr;
+static PyObject* s_access_denied_error = nullptr;
+static PyObject* s_tool_not_found_error = nullptr;
+static PyObject* s_quota_timeout_error = nullptr;
+static PyObject* s_agent_not_registered_error = nullptr;
+static PyObject* s_tool_conflict_error = nullptr;
+
+static void register_exceptions(py::module_& m) {
+    s_cortex_error = PyErr_NewException(
+        "cortex_py.CortexError", PyExc_RuntimeError, nullptr);
+    m.attr("CortexError") = py::handle(s_cortex_error);
+
+    s_access_denied_error = PyErr_NewException(
+        "cortex_py.AccessDeniedError", s_cortex_error, nullptr);
+    m.attr("AccessDeniedError") = py::handle(s_access_denied_error);
+
+    s_tool_not_found_error = PyErr_NewException(
+        "cortex_py.ToolNotFoundError", s_cortex_error, nullptr);
+    m.attr("ToolNotFoundError") = py::handle(s_tool_not_found_error);
+
+    s_quota_timeout_error = PyErr_NewException(
+        "cortex_py.QuotaTimeoutError", s_cortex_error, nullptr);
+    m.attr("QuotaTimeoutError") = py::handle(s_quota_timeout_error);
+
+    s_agent_not_registered_error = PyErr_NewException(
+        "cortex_py.AgentNotRegisteredError", s_cortex_error, nullptr);
+    m.attr("AgentNotRegisteredError") =
+        py::handle(s_agent_not_registered_error);
+
+    s_tool_conflict_error = PyErr_NewException(
+        "cortex_py.ToolConflictError", s_cortex_error, nullptr);
+    m.attr("ToolConflictError") = py::handle(s_tool_conflict_error);
+
+    // 注册异常翻译器 — 从最具体到最通用
+    py::register_exception_translator([](std::exception_ptr p) {
+        try {
+            if (p) std::rethrow_exception(p);
+        } catch (const cortex::AccessDeniedError& e) {
+            PyErr_SetString(s_access_denied_error, e.what());
+        } catch (const cortex::ToolNotFoundError& e) {
+            PyErr_SetString(s_tool_not_found_error, e.what());
+        } catch (const cortex::QuotaTimeoutError& e) {
+            PyErr_SetString(s_quota_timeout_error, e.what());
+        } catch (const cortex::AgentNotRegisteredError& e) {
+            PyErr_SetString(s_agent_not_registered_error, e.what());
+        } catch (const cortex::ToolConflictError& e) {
+            PyErr_SetString(s_tool_conflict_error, e.what());
+        } catch (const cortex::CortexError& e) {
+            PyErr_SetString(s_cortex_error, e.what());
+        }
+    });
+}
+
+PYBIND11_MODULE(cortex_py, m) {
+    m.doc() = "Cortex — Agent local execution runtime (C++ binding)";
+
+    // ── 异常 ──
+    register_exceptions(m);
+
+    // ── 枚举 ──
+    py::enum_<cortex::ResourceType>(m, "ResourceType")
+        .value("Tool", cortex::ResourceType::Tool)
+        .value("LLM", cortex::ResourceType::LLM)
+        .export_values();
+
+    py::enum_<cortex::ToolConcurrency>(m, "ToolConcurrency")
+        .value("Shared", cortex::ToolConcurrency::Shared)
+        .value("Exclusive", cortex::ToolConcurrency::Exclusive)
+        .export_values();
+
+    // ── ToolDescriptor ──
+    py::class_<cortex::ToolDescriptor>(m, "ToolDescriptor")
+        .def(py::init<>())
+        .def(py::init([](const std::string& name,
+                         const std::string& cmd,
+                         cortex::ToolConcurrency conc) {
+            cortex::ToolDescriptor td;
+            td.name = name;
+            td.command_template = cmd;
+            td.concurrency = conc;
+            return td;
+        }), py::arg("name"), py::arg("command_template"),
+            py::arg("concurrency") = cortex::ToolConcurrency::Shared)
+        .def_readwrite("name", &cortex::ToolDescriptor::name)
+        .def_readwrite("command_template",
+                       &cortex::ToolDescriptor::command_template)
+        .def_readwrite("concurrency", &cortex::ToolDescriptor::concurrency)
+        .def("__repr__", [](const cortex::ToolDescriptor& td) {
+            return "<ToolDescriptor name='" + td.name + "'>";
+        });
+
+    // ── AgentQuota ──
+    py::class_<cortex::AgentQuota>(m, "AgentQuota")
+        .def(py::init<>())
+        .def(py::init([](uint32_t tools, uint32_t llm, uint32_t prio) {
+            return cortex::AgentQuota{tools, llm, prio};
+        }), py::arg("max_concurrent_tools") = 4,
+            py::arg("max_concurrent_llm") = 2,
+            py::arg("priority") = 0)
+        .def_readwrite("max_concurrent_tools",
+                       &cortex::AgentQuota::max_concurrent_tools)
+        .def_readwrite("max_concurrent_llm",
+                       &cortex::AgentQuota::max_concurrent_llm)
+        .def_readwrite("priority", &cortex::AgentQuota::priority)
+        .def("__repr__", [](const cortex::AgentQuota& q) {
+            return "<AgentQuota tools=" + std::to_string(q.max_concurrent_tools)
+                   + " llm=" + std::to_string(q.max_concurrent_llm)
+                   + " priority=" + std::to_string(q.priority) + ">";
+        });
+
+    // ── ToolResult ──
+    py::class_<cortex::ToolResult>(m, "ToolResult")
+        .def(py::init<>())
+        .def_readwrite("agent_id", &cortex::ToolResult::agent_id)
+        .def_readwrite("tool_name", &cortex::ToolResult::tool_name)
+        .def_readwrite("exit_code", &cortex::ToolResult::exit_code)
+        .def_readwrite("stdout_data", &cortex::ToolResult::stdout_data)
+        .def_readwrite("stderr_data", &cortex::ToolResult::stderr_data)
+        .def("success", &cortex::ToolResult::success)
+        .def("oom", &cortex::ToolResult::oom)
+        .def("timeout", &cortex::ToolResult::timeout)
+        .def("__repr__", [](const cortex::ToolResult& r) {
+            return "<ToolResult tool='" + r.tool_name
+                   + "' exit_code=" + std::to_string(r.exit_code)
+                   + " success=" + (r.success() ? "True" : "False") + ">";
+        });
+
+    // ── ToolRegistry ──
+    py::class_<cortex::ToolRegistry>(m, "ToolRegistry")
+        .def(py::init<>())
+        .def("register_tool", &cortex::ToolRegistry::register_tool,
+             py::arg("tool"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("unregister_tool", &cortex::ToolRegistry::unregister_tool,
+             py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("grant", &cortex::ToolRegistry::grant,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("revoke", &cortex::ToolRegistry::revoke,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("check_access", &cortex::ToolRegistry::check_access,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("list_tools", &cortex::ToolRegistry::list_tools,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("tool_count", &cortex::ToolRegistry::tool_count,
+             py::call_guard<py::gil_scoped_release>())
+        .def("__repr__", [](const cortex::ToolRegistry& r) {
+            return "<ToolRegistry tools=" + std::to_string(r.tool_count())
+                   + ">";
+        });
+
+    // ── RuntimeConfig ──
+    py::class_<cortex::RuntimeConfig>(m, "RuntimeConfig")
+        .def(py::init<>())
+        .def_readwrite("thread_pool_size",
+                       &cortex::RuntimeConfig::thread_pool_size)
+        .def_readwrite("global_tool_limit",
+                       &cortex::RuntimeConfig::global_tool_limit)
+        .def_readwrite("global_llm_limit",
+                       &cortex::RuntimeConfig::global_llm_limit);
+
+    // ── Runtime ──
+    py::class_<cortex::Runtime>(m, "Runtime")
+        .def(py::init<cortex::RuntimeConfig>(),
+             py::arg("config") = cortex::RuntimeConfig{})
+        .def("register_tool", &cortex::Runtime::register_tool,
+             py::arg("tool"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("unregister_tool", &cortex::Runtime::unregister_tool,
+             py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("grant_tool", &cortex::Runtime::grant_tool,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("revoke_tool", &cortex::Runtime::revoke_tool,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("check_tool_access", &cortex::Runtime::check_tool_access,
+             py::arg("agent_id"), py::arg("tool_name"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("list_tools", &cortex::Runtime::list_tools,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("__repr__", [](const cortex::Runtime&) {
+            return "<cortex.Runtime>";
+        });
+
+    // ── 模块版本 ──
+    m.attr("__version__") = "0.1.0";
+
+    // ── 测试辅助：验证 GIL 释放 ──
+    m.def("_test_gil_release", [](int ms) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    }, py::arg("milliseconds"),
+       py::call_guard<py::gil_scoped_release>(),
+       "Sleep in C++ with GIL released (test only)");
+}
