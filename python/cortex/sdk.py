@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import datetime
 import functools
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
@@ -84,28 +85,88 @@ class CortexClient:
         return await loop.run_in_executor(
             self._executor, self.list_tools, agent_id)
 
-    # ── send() 统一路由（Phase 3+ 扩展） ──
+    # ── send() 统一路由 ──
 
     async def send(self, *, type: str, agent_id: str, **kwargs):
         """统一入口 — 按 type 路由到不同处理器
 
-        type="tool"  → C++ 层执行（Phase 3 实现）
-        type="llm"   → Python 层直接调用（不穿越 C++）
-        type="state" → Python 层处理
+        type="tool"  → C++ exec_tool()（需要 root，Cell 容器执行）
+        type="llm"   → C++ acquire/release 配额，实际调用留给调用者
+        type="state" → C++ get_agent_state()
         """
         if type == "tool":
-            # Phase 3 实现: exec_tool via C++
-            raise NotImplementedError(
-                "Tool execution via send() will be available in Phase 3")
+            return await self._exec_tool(agent_id, **kwargs)
         elif type == "llm":
-            # LLM 调用留在 Python 层，C++ 只管配额
-            raise NotImplementedError(
-                "LLM routing via send() will be available in Phase 3")
+            return await self._manage_llm_slot(agent_id, **kwargs)
         elif type == "state":
-            raise NotImplementedError(
-                "State management via send() will be available in Phase 4")
+            return self._get_state(agent_id)
         else:
             raise ValueError(f"Unknown message type: {type}")
+
+    async def _exec_tool(self, agent_id: str, *,
+                         tool_name: str,
+                         command: str,
+                         args: list[str] | None = None,
+                         timeout_ms: int = 30000) -> dict:
+        """工具执行 — 委托给 C++ exec_tool()，在 Cell 容器中隔离运行"""
+        req = cortex_py.ToolRequest(
+            agent_id=agent_id,
+            tool_name=tool_name,
+            command=command,
+            args=args or [],
+            timeout_ms=timeout_ms,
+        )
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            self._executor,
+            self._runtime.exec_tool,
+            req,
+        )
+        return {
+            "exit_code": result.exit_code,
+            "stdout": result.stdout_data,
+            "stderr": result.stderr_data,
+            "success": result.success(),
+            "oom": result.oom(),
+            "timeout": result.timeout(),
+        }
+
+    async def _manage_llm_slot(self, agent_id: str, *,
+                               action: str = "acquire",
+                               timeout_ms: int = 5000) -> dict:
+        """LLM 配额管理 — C++ 只管 acquire/release，实际调用留给调用者"""
+        loop = asyncio.get_running_loop()
+        if action == "acquire":
+            acquired = await loop.run_in_executor(
+                self._executor,
+                lambda: self._runtime.acquire_slot(
+                    agent_id,
+                    cortex_py.ResourceType.LLM,
+                    datetime.timedelta(milliseconds=timeout_ms),
+                ),
+            )
+            return {"acquired": acquired}
+        elif action == "release":
+            await loop.run_in_executor(
+                self._executor,
+                lambda: self._runtime.release_slot(
+                    agent_id, cortex_py.ResourceType.LLM),
+            )
+            return {"released": True}
+        else:
+            raise ValueError(f"Unknown llm action: {action}")
+
+    def _get_state(self, agent_id: str) -> dict:
+        """查询 Agent 状态"""
+        state = self._runtime.get_agent_state(agent_id)
+        if state is None:
+            return {"error": f"agent '{agent_id}' not found"}
+        return {
+            "agent_id": state.agent_id,
+            "status": state.status.name,
+            "total_tool_calls": state.total_tool_calls,
+            "total_tool_time_us": state.total_tool_time_us,
+        }
 
     # ── 生命周期 ──
 

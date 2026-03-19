@@ -9,11 +9,6 @@ import pytest
 
 import cortex_py
 
-
-# 需要让 Python 找到 cortex package
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
-
 from cortex.sdk import CortexClient
 
 
@@ -112,18 +107,6 @@ class TestSendRoute:
 
     def teardown_method(self):
         self.client.shutdown()
-
-    @pytest.mark.asyncio
-    async def test_send_tool_not_implemented(self):
-        with pytest.raises(NotImplementedError, match="Phase 3"):
-            await self.client.send(
-                type="tool", agent_id="coder", cmd="echo hi")
-
-    @pytest.mark.asyncio
-    async def test_send_llm_not_implemented(self):
-        with pytest.raises(NotImplementedError, match="Phase 3"):
-            await self.client.send(
-                type="llm", agent_id="coder", messages=[])
 
     @pytest.mark.asyncio
     async def test_send_unknown_type(self):

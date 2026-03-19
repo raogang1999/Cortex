@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] — 2025-03
+
+### Added — LangChain 集成层
+- `CortexClient.send()` 三条路由补全：`type="tool"` → C++ exec_tool, `type="llm"` → 配额管理, `type="state"` → Agent 状态查询
+- `cortex.integrations.langchain` 模块 — `CortexTool(BaseTool)` 适配器 + `create_cortex_tools()` 工厂函数
+- LangChain 演示：单 Agent（`single_agent.py`）、多 Agent ACL 隔离（`multi_agent.py`）、LLM 配额管理（`llm_quota.py`）
+- 新增测试：test_sdk_send.py (9), test_langchain.py (12), test_multi_agent.py (8) → 总计 67 C++ + 91 Python = 158
+- Unit 8 教程 — LangChain 集成实战（`doc/tutorials/unit-08-langchain-integration.md`）
+- `tests_py/conftest.py` — 统一测试路径管理
+
+### Changed
+- `python/cortex/sdk.py` — `send()` 从 `NotImplementedError` 替换为完整路由实现
+- 设计文档进度看板 — P2~P4 标记为完成
+
 ## [0.1.0] — 2025-01
 
 ### Added — Phase 5: Performance & Documentation

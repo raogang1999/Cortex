@@ -1,6 +1,6 @@
 # Cortex
 
-> 面向 LLM Agent 的本地执行环境 OS 层 — v0.1.0
+> 面向 LLM Agent 的本地执行环境 OS 层 — v0.2.0
 
 Cortex 在 [Cell](libs/cell)（容器隔离）和 [Nexus](libs/nexus-async)（异步调度）之上构建 Agent 语义，通过 pybind11 暴露给 Python Agent 框架。
 
@@ -83,24 +83,50 @@ python3 ../../benchmarks/bench_cortex.py
 ## Python 使用示例
 
 ```python
-from cortex import sdk
+from cortex import CortexClient
+import cortex_py
 
-async def main():
-    agent = sdk.Agent("my-agent")
-    agent.register_tool("calculator", "/usr/bin/python3")
-    tools = await agent.list_tools()
-    print(f"Available tools: {tools}")
+# 初始化 Runtime
+client = CortexClient()
+client.runtime.register_agent("coder", cortex_py.AgentQuota())
+client.register_tool("python", "/usr/bin/python3")
+client.grant("coder", "python")
 
+# 异步工具执行（需要 root）
 import asyncio
-asyncio.run(main())
+result = asyncio.run(client.send(
+    type="tool", agent_id="coder",
+    tool_name="python", command="/usr/bin/python3",
+    args=["-c", "print(1+1)"]))
+print(result["stdout"])  # "2\n"
 ```
+
+## LangChain 集成
+
+```python
+from cortex import CortexClient
+from cortex.integrations.langchain import create_cortex_tools
+import cortex_py
+
+client = CortexClient()
+client.runtime.register_agent("coder", cortex_py.AgentQuota())
+
+tools = create_cortex_tools(client, "coder", [
+    {"name": "python", "command": "/usr/bin/python3",
+     "description": "Execute Python code in isolated container"},
+])
+# tools 可直接传给 LangChain AgentExecutor
+```
+
+详见 [Unit 8 教程](doc/tutorials/unit-08-langchain-integration.md) 和 [examples/langchain/](examples/langchain/)。
 
 ## 文档
 
 - [设计文档](doc/08-Cortex设计文档.md)
+- [v0.2.0 规划](doc/plan/v0.2.0-langchain-integration.md)
 - [Benchmark 报告](doc/benchmark-report.md)
 - [SOP 工作流](doc/00-SOP-项目实施工作流.md)
-- [教程](doc/tutorials/) — Unit 0~7
+- [教程](doc/tutorials/) — Unit 0~8
 
 ## 依赖
 
@@ -114,6 +140,7 @@ asyncio.run(main())
 | pybind11 | 2.12.0 | Python binding（FetchContent） |
 | nlohmann/json | 3.11.3 | 状态持久化（FetchContent） |
 | Python | 3.12+ | Python SDK + 测试 |
+| langchain-core | >= 0.2 | LangChain 集成（可选） |
 
 ## License
 
