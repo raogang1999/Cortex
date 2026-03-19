@@ -1,0 +1,2 @@
+add_executable(metrics_demo metrics_demo.cpp)
+target_link_libraries(metrics_demo PRIVATE cortex_core)

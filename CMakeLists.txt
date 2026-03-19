@@ -85,6 +85,11 @@ if(CORTEX_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
+# ---- 基准测试 ----
+if(CORTEX_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
+endif()
+
 # ---- 教程实验代码 ----
 if(CORTEX_BUILD_EXAMPLES)
     add_subdirectory(examples/learning)
