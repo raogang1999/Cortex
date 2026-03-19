@@ -327,3 +327,108 @@ class TestRuntimeExecToolErrors:
         req = cortex_py.ToolRequest("coder", "nonexistent", "/bin/nope")
         with pytest.raises(cortex_py.AccessDeniedError):
             self.rt.exec_tool(req)
+
+
+# ── Phase 4: AgentStatus 枚举 ──
+
+class TestAgentStatus:
+    def test_values(self):
+        assert cortex_py.AgentStatus.Registered is not None
+        assert cortex_py.AgentStatus.Active is not None
+        assert cortex_py.AgentStatus.Frozen is not None
+        assert cortex_py.AgentStatus.Terminated is not None
+
+
+# ── Phase 4: AgentState ──
+
+class TestAgentState:
+    def test_get_state(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("coder")
+        state = rt.get_agent_state("coder")
+        assert state is not None
+        assert state.agent_id == "coder"
+        assert state.status == cortex_py.AgentStatus.Registered
+        assert state.total_tool_calls == 0
+
+    def test_get_state_nonexistent(self):
+        rt = cortex_py.Runtime()
+        state = rt.get_agent_state("ghost")
+        assert state is None
+
+    def test_list_agents(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("a")
+        rt.register_agent("b")
+        agents = sorted(rt.list_agents())
+        assert agents == ["a", "b"]
+
+    def test_repr(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("coder")
+        state = rt.get_agent_state("coder")
+        assert "coder" in repr(state)
+
+
+# ── Phase 4: freeze/unfreeze 状态跟踪 ──
+
+class TestFreezeStateTracking:
+    def test_freeze_updates_state(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("a")
+        rt.freeze_agent("a")
+        state = rt.get_agent_state("a")
+        assert state.status == cortex_py.AgentStatus.Frozen
+
+    def test_unfreeze_restores_state(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("a")
+        rt.freeze_agent("a")
+        rt.unfreeze_agent("a")
+        state = rt.get_agent_state("a")
+        assert state.status == cortex_py.AgentStatus.Registered
+
+
+# ── Phase 4: MetricsSnapshot ──
+
+class TestMetrics:
+    def test_initial_metrics(self):
+        rt = cortex_py.Runtime()
+        m = rt.get_metrics()
+        assert m.tools_submitted == 0
+        assert m.tools_completed == 0
+        assert m.tools_denied == 0
+
+    def test_metrics_track_registration(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("a")
+        rt.register_agent("b")
+        m = rt.get_metrics()
+        assert m.agents_registered == 2
+
+    def test_metrics_repr(self):
+        rt = cortex_py.Runtime()
+        m = rt.get_metrics()
+        assert "MetricsSnapshot" in repr(m)
+
+
+# ── Phase 4: shutdown ──
+
+class TestShutdown:
+    def test_is_running(self):
+        rt = cortex_py.Runtime()
+        assert rt.is_running() is True
+
+    def test_shutdown(self):
+        rt = cortex_py.Runtime()
+        from datetime import timedelta
+        rt.shutdown(timedelta(seconds=1))
+        assert rt.is_running() is False
+
+    def test_shutdown_blocks_acquire(self):
+        rt = cortex_py.Runtime()
+        rt.register_agent("a")
+        from datetime import timedelta
+        rt.shutdown(timedelta(seconds=1))
+        with pytest.raises(cortex_py.CortexError, match="shutting down"):
+            rt.acquire_slot("a", cortex_py.ResourceType.Tool)

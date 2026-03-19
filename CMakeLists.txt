@@ -23,11 +23,21 @@ set(NEXUS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(libs/cell)          # target: cell
 add_subdirectory(libs/nexus-async)   # target: nexus_async
 
+# ---- nlohmann/json (header-only) ----
+include(FetchContent)
+FetchContent_Declare(
+    nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
 # ---- Cortex 核心库 ----
 add_library(cortex_core STATIC
     src/tool_registry.cpp
     src/admission_controller.cpp
     src/tool_executor.cpp
+    src/agent_state_store.cpp
     src/runtime.cpp
 )
 
@@ -43,6 +53,7 @@ target_compile_features(cortex_core PUBLIC cxx_std_20)
 target_link_libraries(cortex_core
     PUBLIC cell
     PUBLIC nexus_async
+    PRIVATE nlohmann_json::nlohmann_json
 )
 
 if(NOT MSVC)

@@ -10,7 +10,9 @@
 #include <pybind11/stl.h>           // std::string, std::vector 自动转换
 #include <pybind11/chrono.h>        // std::chrono::milliseconds 自动转换
 
+#include <cortex/agent_state_store.hpp>
 #include <cortex/errors.hpp>
+#include <cortex/metrics.hpp>
 #include <cortex/runtime.hpp>
 #include <cortex/tool_registry.hpp>
 #include <cortex/types.hpp>
@@ -96,6 +98,13 @@ PYBIND11_MODULE(cortex_py, m) {
     py::enum_<cortex::ToolConcurrency>(m, "ToolConcurrency")
         .value("Shared", cortex::ToolConcurrency::Shared)
         .value("Exclusive", cortex::ToolConcurrency::Exclusive)
+        .export_values();
+
+    py::enum_<cortex::AgentStatus>(m, "AgentStatus")
+        .value("Registered", cortex::AgentStatus::Registered)
+        .value("Active", cortex::AgentStatus::Active)
+        .value("Frozen", cortex::AgentStatus::Frozen)
+        .value("Terminated", cortex::AgentStatus::Terminated)
         .export_values();
 
     // ── ToolDescriptor ──
@@ -210,6 +219,44 @@ PYBIND11_MODULE(cortex_py, m) {
                    + ">";
         });
 
+    // ── AgentState ──
+    py::class_<cortex::AgentState>(m, "AgentState")
+        .def(py::init<>())
+        .def_readonly("agent_id", &cortex::AgentState::agent_id)
+        .def_readonly("status", &cortex::AgentState::status)
+        .def_readonly("total_tool_calls", &cortex::AgentState::total_tool_calls)
+        .def_readonly("total_tool_time_us", &cortex::AgentState::total_tool_time_us)
+        .def("__repr__", [](const cortex::AgentState& s) {
+            std::string status_str;
+            switch (s.status) {
+                case cortex::AgentStatus::Registered: status_str = "Registered"; break;
+                case cortex::AgentStatus::Active:     status_str = "Active"; break;
+                case cortex::AgentStatus::Frozen:     status_str = "Frozen"; break;
+                case cortex::AgentStatus::Terminated:  status_str = "Terminated"; break;
+            }
+            return "<AgentState id='" + s.agent_id + "' status=" + status_str + ">";
+        });
+
+    // ── MetricsSnapshot ──
+    py::class_<cortex::RuntimeMetrics::Snapshot>(m, "MetricsSnapshot")
+        .def_readonly("tools_submitted", &cortex::RuntimeMetrics::Snapshot::tools_submitted)
+        .def_readonly("tools_completed", &cortex::RuntimeMetrics::Snapshot::tools_completed)
+        .def_readonly("tools_failed", &cortex::RuntimeMetrics::Snapshot::tools_failed)
+        .def_readonly("tools_oom", &cortex::RuntimeMetrics::Snapshot::tools_oom)
+        .def_readonly("tools_timeout", &cortex::RuntimeMetrics::Snapshot::tools_timeout)
+        .def_readonly("tools_denied", &cortex::RuntimeMetrics::Snapshot::tools_denied)
+        .def_readonly("tool_exec_time_us", &cortex::RuntimeMetrics::Snapshot::tool_exec_time_us)
+        .def_readonly("admission_acquired", &cortex::RuntimeMetrics::Snapshot::admission_acquired)
+        .def_readonly("admission_timeout", &cortex::RuntimeMetrics::Snapshot::admission_timeout)
+        .def_readonly("agents_registered", &cortex::RuntimeMetrics::Snapshot::agents_registered)
+        .def_readonly("agents_active", &cortex::RuntimeMetrics::Snapshot::agents_active)
+        .def_readonly("agents_frozen", &cortex::RuntimeMetrics::Snapshot::agents_frozen)
+        .def("__repr__", [](const cortex::RuntimeMetrics::Snapshot& s) {
+            return "<MetricsSnapshot submitted=" + std::to_string(s.tools_submitted)
+                   + " completed=" + std::to_string(s.tools_completed)
+                   + " failed=" + std::to_string(s.tools_failed) + ">";
+        });
+
     // ── RuntimeConfig ──
     py::class_<cortex::RuntimeConfig>(m, "RuntimeConfig")
         .def(py::init<>())
@@ -279,6 +326,20 @@ PYBIND11_MODULE(cortex_py, m) {
              py::call_guard<py::gil_scoped_release>())
         .def("admission_queue_depth",
              &cortex::Runtime::admission_queue_depth,
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 4 — 状态管理
+        .def("get_agent_state", &cortex::Runtime::get_agent_state,
+             py::arg("agent_id"),
+             py::call_guard<py::gil_scoped_release>())
+        .def("list_agents", &cortex::Runtime::list_agents,
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 4 — 生命周期
+        .def("is_running", &cortex::Runtime::is_running)
+        .def("shutdown", &cortex::Runtime::shutdown,
+             py::arg("drain_timeout") = std::chrono::seconds{10},
+             py::call_guard<py::gil_scoped_release>())
+        // Phase 4 — 可观测性
+        .def("get_metrics", &cortex::Runtime::get_metrics,
              py::call_guard<py::gil_scoped_release>())
         .def("__repr__", [](const cortex::Runtime&) {
             return "<cortex.Runtime>";
