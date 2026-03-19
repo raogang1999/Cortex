@@ -52,6 +52,7 @@ class CortexTool(BaseTool):
     agent_id: str
     command: str
     timeout_ms: int = 30000
+    cell_config: object = Field(default=None, exclude=True)  # CellConfig
 
     class Config:
         arbitrary_types_allowed = True
@@ -73,6 +74,7 @@ class CortexTool(BaseTool):
             command=self.command,
             args=["-c", query],
             timeout_ms=self.timeout_ms,
+            cell_config=self.cell_config,
         )
         if result["success"]:
             return result["stdout"]
@@ -116,12 +118,17 @@ def create_cortex_tools(
     """
     import cortex_py
 
+    # 构建 CellConfig（如果指定了工作区，挂载到容器 /workspace）
+    cell_config = cortex_py.CellConfig().memory_mb(64).max_pids(32)
+    if workspace_path:
+        cell_config.mount(workspace_path, "/workspace", False)
+
     result = []
     for cfg in tools_config:
         name = cfg["name"]
         command = cfg["command"]
 
-        # 注册工具到 C++ Runtime（ToolDescriptor 使用默认 CellConfig）
+        # 注册工具到 C++ Runtime
         client.register_tool(name, command)
         client.grant(agent_id, name)
 
@@ -132,6 +139,7 @@ def create_cortex_tools(
             agent_id=agent_id,
             command=command,
             timeout_ms=cfg.get("timeout_ms", 30000),
+            cell_config=cfg.get("cell_config", cell_config),
         )
         result.append(tool)
 

@@ -107,7 +107,8 @@ class CortexClient:
                          tool_name: str,
                          command: str,
                          args: list[str] | None = None,
-                         timeout_ms: int = 30000) -> dict:
+                         timeout_ms: int = 30000,
+                         cell_config=None) -> dict:
         """工具执行 — 委托给 C++ exec_tool()，在 Cell 容器中隔离运行"""
         req = cortex_py.ToolRequest(
             agent_id=agent_id,
@@ -116,6 +117,8 @@ class CortexClient:
             args=args or [],
             timeout_ms=timeout_ms,
         )
+        if cell_config is not None:
+            req.cell_config = cell_config
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(
             self._executor,

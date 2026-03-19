@@ -17,6 +17,8 @@
 #include <cortex/tool_registry.hpp>
 #include <cortex/types.hpp>
 
+#include <cell/config.hpp>  // CellConfig, IsolationLevel, SeccompProfile
+
 #include <thread>  // for _test_gil_release
 
 namespace py = pybind11;
@@ -107,6 +109,68 @@ PYBIND11_MODULE(cortex_py, m) {
         .value("Terminated", cortex::AgentStatus::Terminated)
         .export_values();
 
+    // ── Cell 枚举 ──
+    py::enum_<cell::IsolationLevel>(m, "IsolationLevel")
+        .value("NONE", cell::IsolationLevel::None)
+        .value("Partial", cell::IsolationLevel::Partial)
+        .value("Full", cell::IsolationLevel::Full)
+        .export_values();
+
+    py::enum_<cell::SeccompProfile>(m, "SeccompProfile")
+        .value("Disabled", cell::SeccompProfile::Disabled)
+        .value("Permissive", cell::SeccompProfile::Permissive)
+        .value("Strict", cell::SeccompProfile::Strict)
+        .export_values();
+
+    // ── CellConfig (Builder 模式) ──
+    py::class_<cell::CellConfig>(m, "CellConfig")
+        .def(py::init<>())
+        .def("isolation", &cell::CellConfig::isolation,
+             py::arg("level"), py::return_value_policy::reference)
+        .def("memory", &cell::CellConfig::memory,
+             py::arg("bytes"), py::return_value_policy::reference)
+        .def("memory_mb", &cell::CellConfig::memory_mb,
+             py::arg("mb"), py::return_value_policy::reference)
+        .def("cpu", &cell::CellConfig::cpu,
+             py::arg("percent"), py::return_value_policy::reference)
+        .def("max_pids", &cell::CellConfig::max_pids,
+             py::arg("n"), py::return_value_policy::reference)
+        .def("mount", &cell::CellConfig::mount,
+             py::arg("host"), py::arg("container"),
+             py::arg("readonly") = true,
+             py::return_value_policy::reference)
+        .def("working_dir", &cell::CellConfig::working_dir,
+             py::arg("dir"), py::return_value_policy::reference)
+        .def("env", &cell::CellConfig::env,
+             py::arg("key"), py::arg("value"),
+             py::return_value_policy::reference)
+        .def("seccomp", &cell::CellConfig::seccomp,
+             py::arg("profile"), py::return_value_policy::reference)
+        .def("enable_network", &cell::CellConfig::enable_network,
+             py::arg("enable") = true, py::return_value_policy::reference)
+        .def("use_overlay", &cell::CellConfig::use_overlay,
+             py::arg("enable") = true, py::return_value_policy::reference)
+        // Getters
+        .def("get_isolation", &cell::CellConfig::get_isolation)
+        .def("get_working_dir", &cell::CellConfig::get_working_dir)
+        .def("get_network", &cell::CellConfig::get_network)
+        .def("get_overlay", &cell::CellConfig::get_overlay)
+        .def("get_seccomp", &cell::CellConfig::get_seccomp)
+        .def("__repr__", [](const cell::CellConfig& c) {
+            std::string iso;
+            switch (c.get_isolation()) {
+                case cell::IsolationLevel::None:    iso = "None"; break;
+                case cell::IsolationLevel::Partial: iso = "Partial"; break;
+                case cell::IsolationLevel::Full:    iso = "Full"; break;
+            }
+            auto mem = c.get_resources().memory_bytes;
+            auto pids = c.get_resources().max_pids;
+            return "<CellConfig isolation=" + iso
+                   + " memory=" + std::to_string(mem)
+                   + " max_pids=" + std::to_string(pids)
+                   + " mounts=" + std::to_string(c.get_mounts().size()) + ">";
+        });
+
     // ── ToolDescriptor ──
     py::class_<cortex::ToolDescriptor>(m, "ToolDescriptor")
         .def(py::init<>())
@@ -124,6 +188,8 @@ PYBIND11_MODULE(cortex_py, m) {
         .def_readwrite("command_template",
                        &cortex::ToolDescriptor::command_template)
         .def_readwrite("concurrency", &cortex::ToolDescriptor::concurrency)
+        .def_readwrite("default_cell_config",
+                       &cortex::ToolDescriptor::default_cell_config)
         .def("__repr__", [](const cortex::ToolDescriptor& td) {
             return "<ToolDescriptor name='" + td.name + "'>";
         });
@@ -186,6 +252,7 @@ PYBIND11_MODULE(cortex_py, m) {
         .def_readwrite("tool_name", &cortex::ToolRequest::tool_name)
         .def_readwrite("command", &cortex::ToolRequest::command)
         .def_readwrite("args", &cortex::ToolRequest::args)
+        .def_readwrite("cell_config", &cortex::ToolRequest::cell_config)
         .def("__repr__", [](const cortex::ToolRequest& r) {
             return "<ToolRequest agent='" + r.agent_id
                    + "' tool='" + r.tool_name + "'>";
