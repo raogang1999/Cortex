@@ -1,8 +1,10 @@
 # Cortex
 
-> 面向 LLM Agent 的本地执行环境 OS 层 — v0.2.0
+> 面向 LLM Agent 的本地执行环境 OS 层 — v0.3.0
 
 Cortex 在 [Cell](libs/cell)（容器隔离）和 [Nexus](libs/nexus-async)（异步调度）之上构建 Agent 语义，通过 pybind11 暴露给 Python Agent 框架。
+
+**v0.3.0 新增**：完全 Rootless 模式 — 无需 sudo，普通用户即可运行容器隔离的 Agent 工具执行。
 
 ## 架构
 
@@ -63,7 +65,7 @@ cmake --build build/linux-gcc-debug --target bench_cortex
 # C++ 测试（67 tests: registry + admission + lifecycle）
 ctest --test-dir build/linux-gcc-debug -L user-tests
 
-# Python 测试（67 tests: binding + SDK）
+# Python 测试（110 tests: binding + SDK + cell_config + langchain + multi_agent）
 cd build/linux-gcc-debug
 python3 -m pytest ../../tests_py/ -v
 ```
@@ -71,9 +73,8 @@ python3 -m pytest ../../tests_py/ -v
 ## Benchmark
 
 ```bash
-# C++ benchmark（非 root: B1-B4 管理层; root: B5-B8 含容器执行）
+# C++ benchmark（支持 rootless 模式）
 ./build/linux-gcc-debug/benchmarks/bench_cortex
-sudo ./build/linux-gcc-debug/benchmarks/bench_cortex
 
 # Python benchmark
 cd build/linux-gcc-debug
@@ -92,12 +93,16 @@ client.runtime.register_agent("coder", cortex_py.AgentQuota())
 client.register_tool("python", "/usr/bin/python3")
 client.grant("coder", "python")
 
-# 异步工具执行（需要 root）
+# 异步工具执行（支持 rootless，无需 sudo）
 import asyncio
 result = asyncio.run(client.send(
     type="tool", agent_id="coder",
     tool_name="python", command="/usr/bin/python3",
-    args=["-c", "print(1+1)"]))
+    args=["-c", "print(1+1)"],
+    cell_config=cortex_py.CellConfig()
+        .isolation(cortex_py.IsolationLevel.Partial)
+        .rootless(cortex_py.RootlessMode.Auto)
+        .memory_mb(64)))
 print(result["stdout"])  # "2\n"
 ```
 
@@ -134,7 +139,7 @@ tools = create_cortex_tools(client, "coder", [
 |------|------|------|
 | GCC | 13+ | C++20 编译 |
 | CMake | 3.20+ | 构建系统 |
-| Cell | v0.4 | 容器隔离（namespace + cgroup + seccomp） |
+| Cell | v0.5 | 容器隔离（namespace + cgroup + seccomp + rootless） |
 | Nexus | v0.1.0 | 异步线程池 |
 | GoogleTest | 1.14.0 | C++ 测试（FetchContent） |
 | pybind11 | 2.12.0 | Python binding（FetchContent） |

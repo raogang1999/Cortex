@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] — 2026-03
+
+### Added — CellConfig 完整暴露 + Rootless + Agent File Demo
+- pybind11 完整暴露 `CellConfig` Builder API — isolation, memory_mb, cpu, max_pids, mount, working_dir, env, seccomp, enable_network, use_overlay + 对应 getter
+- `RootlessMode` 枚举暴露 — `Auto` / `ForceOn` / `ForceOff`，支持 `.rootless()` / `.get_rootless()`
+- SDK `send(type="tool")` 支持 `cell_config` 参数透传 — Agent 可自定义容器隔离配置
+- CellConfig 测试 19 个 → 总计 67 C++ + 110 Python = 177
+- Agent File Demo（`Playground/agent-file-demo/`）— LangChain ReAct Agent + Cortex 隔离执行
+  - 5 个工具：list_files, read_file, write_file, append_file, run_command
+  - 2 个技能：text_stats（文字统计）、weather（天气查询）
+  - 命令审批系统 — 白名单 + 动态批准 + 持久化配置
+  - 交互模式 — 多轮对话，保留完整历史
+  - **完全 Rootless** — 无需 sudo，普通用户直接运行
+
+### Changed
+- Cell 升级到 v0.5 — User Namespace rootless 支持（890 exec/sec）
+- Playground `main.py` — Pydantic V2 `ConfigDict` 迁移、LangGraph→LangChain `create_agent` 迁移
+- Cell benchmark 适配 rootless 模式 — 自动检测 cgroup，优雅跳过不可用项
+
+### Fixed
+- Pydantic V2 弃用警告 — `class Config` → `model_config = ConfigDict(...)`
+- LangGraph `create_react_agent` 弃用 → `langchain.agents.create_agent`
+
 ## [0.2.0] — 2025-03
 
 ### Added — LangChain 集成层

@@ -122,6 +122,12 @@ PYBIND11_MODULE(cortex_py, m) {
         .value("Strict", cell::SeccompProfile::Strict)
         .export_values();
 
+    py::enum_<cell::RootlessMode>(m, "RootlessMode")
+        .value("ForceOff", cell::RootlessMode::ForceOff)
+        .value("ForceOn", cell::RootlessMode::ForceOn)
+        .value("Auto", cell::RootlessMode::Auto)
+        .export_values();
+
     // ── CellConfig (Builder 模式) ──
     py::class_<cell::CellConfig>(m, "CellConfig")
         .def(py::init<>())
@@ -146,6 +152,8 @@ PYBIND11_MODULE(cortex_py, m) {
              py::return_value_policy::reference)
         .def("seccomp", &cell::CellConfig::seccomp,
              py::arg("profile"), py::return_value_policy::reference)
+        .def("rootless", &cell::CellConfig::rootless,
+             py::arg("mode"), py::return_value_policy::reference)
         .def("enable_network", &cell::CellConfig::enable_network,
              py::arg("enable") = true, py::return_value_policy::reference)
         .def("use_overlay", &cell::CellConfig::use_overlay,
@@ -156,6 +164,7 @@ PYBIND11_MODULE(cortex_py, m) {
         .def("get_network", &cell::CellConfig::get_network)
         .def("get_overlay", &cell::CellConfig::get_overlay)
         .def("get_seccomp", &cell::CellConfig::get_seccomp)
+        .def("get_rootless", &cell::CellConfig::get_rootless)
         .def("__repr__", [](const cell::CellConfig& c) {
             std::string iso;
             switch (c.get_isolation()) {
