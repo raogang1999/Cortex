@@ -7,9 +7,26 @@
 
 namespace cortex {
 
+namespace {
+StorageConfig make_storage_config(const RuntimeConfig& cfg) {
+    StorageConfig sc = cfg.storage_config;
+    if (sc.data_dir.empty()) {
+        // Create a unique temp dir per Runtime instance to avoid
+        // RocksDB lock conflicts when multiple processes use default config
+        auto base = cfg.state_dir / "storage";
+        auto unique = base.string() + "_" +
+            std::to_string(std::chrono::steady_clock::now()
+                               .time_since_epoch().count());
+        sc.data_dir = unique;
+    }
+    return sc;
+}
+}  // namespace
+
 Runtime::Runtime(RuntimeConfig config)
     : config_(std::move(config)),
       admission_(config_.global_tool_limit, config_.global_llm_limit),
+      storage_(make_storage_config(config_)),
       cell_mgr_(std::make_unique<cell::CellManager>(config_.cell_options)),
       pool_(std::make_unique<nexus::async::ThreadPool>(config_.thread_pool_size)),
       executor_(std::make_unique<ToolExecutor>(*cell_mgr_, *pool_, registry_))
@@ -181,6 +198,75 @@ std::vector<std::string> Runtime::list_agents() const {
     return state_store_.list_all();
 }
 
+// ── 存储操作（Phase 6 — Engram） ──
+
+static constexpr const char* STORAGE_TOOL_NAME = "storage";
+
+void Runtime::storage_ingest(const std::string& agent_id,
+                             const std::string& id,
+                             const std::string& path,
+                             std::span<const std::byte> content,
+                             const std::string& file_type) {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    storage_.ingest(id, path, content, file_type);
+}
+
+void Runtime::storage_ingest(const std::string& agent_id,
+                             const std::string& id,
+                             const std::string& path,
+                             std::span<const std::byte> content,
+                             std::span<const float> embedding,
+                             const std::string& file_type) {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    storage_.ingest(id, path, content, embedding, file_type);
+}
+
+auto Runtime::storage_query(const std::string& agent_id,
+                            std::span<const float> query_vec,
+                            size_t k) -> std::vector<StorageHit> {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    return storage_.query(query_vec, k);
+}
+
+auto Runtime::storage_get(const std::string& agent_id,
+                          const std::string& id) -> std::vector<std::byte> {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    return storage_.get(id);
+}
+
+auto Runtime::storage_get_metadata(const std::string& agent_id,
+                                   const std::string& id)
+    -> engram::Metadata {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    return storage_.get_metadata(id);
+}
+
+void Runtime::storage_remove(const std::string& agent_id,
+                             const std::string& id) {
+    if (!registry_.check_access(agent_id, STORAGE_TOOL_NAME)) {
+        throw AccessDeniedError(agent_id, STORAGE_TOOL_NAME);
+    }
+    storage_.remove(id);
+}
+
+bool Runtime::storage_exists(const std::string& id) {
+    return storage_.exists(id);
+}
+
+void Runtime::storage_save() {
+    storage_.save();
+}
+
 // ── 生命周期 ──
 
 void Runtime::shutdown(std::chrono::seconds drain_timeout) {
@@ -196,12 +282,17 @@ void Runtime::shutdown(std::chrono::seconds drain_timeout) {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
     }
 
-    // 2. 持久化 Agent 状态
+    // 2. 持久化 Agent 状态 + 存储索引
     try {
         auto state_file = config_.state_dir / "agent_state.json";
         state_store_.flush_to_disk(state_file);
     } catch (...) {
         // best-effort 持久化
+    }
+    try {
+        storage_.save();
+    } catch (...) {
+        // best-effort
     }
 
     // 3. 清理：ThreadPool 最后销毁（在析构函数中自动 join）

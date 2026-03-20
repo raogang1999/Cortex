@@ -44,6 +44,7 @@ add_library(cortex_core STATIC
     src/tool_executor.cpp
     src/agent_state_store.cpp
     src/runtime.cpp
+    src/storage_proxy.cpp
 )
 
 target_include_directories(cortex_core

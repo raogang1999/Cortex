@@ -5,6 +5,7 @@
 #include <cortex/admission_controller.hpp>
 #include <cortex/agent_state_store.hpp>
 #include <cortex/metrics.hpp>
+#include <cortex/storage_proxy.hpp>
 #include <cortex/tool_executor.hpp>
 #include <cortex/tool_registry.hpp>
 #include <cortex/types.hpp>
@@ -27,6 +28,7 @@ struct RuntimeConfig {
     size_t global_llm_limit = 8;
     cell::CellManager::Options cell_options;
     std::filesystem::path state_dir = "/tmp/cortex";
+    StorageConfig storage_config;     // Engram storage settings
 };
 
 class Runtime {
@@ -84,10 +86,50 @@ public:
     size_t active_tool_count(const std::string& agent_id) const;
     size_t admission_queue_depth() const;
 
+    // ── 存储操作（Phase 6 — Engram） ──
+    /// Ingest file into Engram storage (ACL-checked)
+    void storage_ingest(const std::string& agent_id,
+                        const std::string& id,
+                        const std::string& path,
+                        std::span<const std::byte> content,
+                        const std::string& file_type = "");
+
+    /// Ingest with pre-computed embedding vector (ACL-checked)
+    void storage_ingest(const std::string& agent_id,
+                        const std::string& id,
+                        const std::string& path,
+                        std::span<const std::byte> content,
+                        std::span<const float> embedding,
+                        const std::string& file_type = "");
+
+    /// Semantic query (ACL-checked)
+    auto storage_query(const std::string& agent_id,
+                       std::span<const float> query_vec,
+                       size_t k = 10) -> std::vector<StorageHit>;
+
+    /// Retrieve file content (ACL-checked)
+    auto storage_get(const std::string& agent_id,
+                     const std::string& id) -> std::vector<std::byte>;
+
+    /// Retrieve file metadata (ACL-checked)
+    auto storage_get_metadata(const std::string& agent_id,
+                              const std::string& id) -> engram::Metadata;
+
+    /// Remove file from storage (ACL-checked)
+    void storage_remove(const std::string& agent_id,
+                        const std::string& id);
+
+    /// Check if file exists
+    bool storage_exists(const std::string& id);
+
+    /// Save storage index to disk
+    void storage_save();
+
     /// 获取底层组件引用（供测试用）
     const ToolRegistry& registry() const { return registry_; }
     const AdmissionController& admission() const { return admission_; }
     const AgentStateStore& state_store() const { return state_store_; }
+    StorageProxy& storage() { return storage_; }
 
 private:
     RuntimeConfig config_;
@@ -96,6 +138,7 @@ private:
     AdmissionController admission_;
     AgentStateStore state_store_;
     RuntimeMetrics metrics_;
+    StorageProxy storage_;
     std::unique_ptr<cell::CellManager> cell_mgr_;
     std::unique_ptr<nexus::async::ThreadPool> pool_;
     std::unique_ptr<ToolExecutor> executor_;
