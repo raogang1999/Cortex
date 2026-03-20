@@ -14,6 +14,7 @@
 #include <cortex/errors.hpp>
 #include <cortex/metrics.hpp>
 #include <cortex/runtime.hpp>
+#include <cortex/storage_proxy.hpp>
 #include <cortex/tool_registry.hpp>
 #include <cortex/types.hpp>
 
@@ -341,7 +342,32 @@ PYBIND11_MODULE(cortex_py, m) {
         .def_readwrite("global_tool_limit",
                        &cortex::RuntimeConfig::global_tool_limit)
         .def_readwrite("global_llm_limit",
-                       &cortex::RuntimeConfig::global_llm_limit);
+                       &cortex::RuntimeConfig::global_llm_limit)
+        .def_readwrite("storage_config",
+                       &cortex::RuntimeConfig::storage_config);
+
+    // ── StorageConfig (Engram) ──
+    py::class_<cortex::StorageConfig>(m, "StorageConfig")
+        .def(py::init<>())
+        .def_readwrite("data_dir", &cortex::StorageConfig::data_dir)
+        .def_readwrite("vector_dimension",
+                       &cortex::StorageConfig::vector_dimension)
+        .def("__repr__", [](const cortex::StorageConfig& c) {
+            return "<StorageConfig data_dir='" + c.data_dir.string()
+                   + "' dim=" + std::to_string(c.vector_dimension) + ">";
+        });
+
+    // ── StorageHit (query result) ──
+    py::class_<cortex::StorageHit>(m, "StorageHit")
+        .def(py::init<>())
+        .def_readwrite("id", &cortex::StorageHit::id)
+        .def_readwrite("score", &cortex::StorageHit::score)
+        .def_readwrite("path", &cortex::StorageHit::path)
+        .def_readwrite("summary", &cortex::StorageHit::summary)
+        .def("__repr__", [](const cortex::StorageHit& h) {
+            return "<StorageHit id='" + h.id
+                   + "' score=" + std::to_string(h.score) + ">";
+        });
 
     // ── Runtime ──
     py::class_<cortex::Runtime>(m, "Runtime")
@@ -417,6 +443,88 @@ PYBIND11_MODULE(cortex_py, m) {
         // Phase 4 — 可观测性
         .def("get_metrics", &cortex::Runtime::get_metrics,
              py::call_guard<py::gil_scoped_release>())
+        // Phase 6 — 存储操作 (Engram)
+        .def("storage_ingest",
+             [](cortex::Runtime& self,
+                const std::string& agent_id,
+                const std::string& id,
+                const std::string& path,
+                py::bytes content,
+                const std::string& file_type) {
+                 py::gil_scoped_release release;
+                 std::string data = content;
+                 auto span = std::span<const std::byte>(
+                     reinterpret_cast<const std::byte*>(data.data()),
+                     data.size());
+                 self.storage_ingest(agent_id, id, path, span, file_type);
+             },
+             py::arg("agent_id"), py::arg("id"), py::arg("path"),
+             py::arg("content"), py::arg("file_type") = "")
+        .def("storage_ingest_with_vector",
+             [](cortex::Runtime& self,
+                const std::string& agent_id,
+                const std::string& id,
+                const std::string& path,
+                py::bytes content,
+                std::vector<float> embedding,
+                const std::string& file_type) {
+                 py::gil_scoped_release release;
+                 std::string data = content;
+                 auto content_span = std::span<const std::byte>(
+                     reinterpret_cast<const std::byte*>(data.data()),
+                     data.size());
+                 auto vec_span = std::span<const float>(embedding);
+                 self.storage_ingest(agent_id, id, path,
+                                     content_span, vec_span, file_type);
+             },
+             py::arg("agent_id"), py::arg("id"), py::arg("path"),
+             py::arg("content"), py::arg("embedding"),
+             py::arg("file_type") = "")
+        .def("storage_query",
+             [](cortex::Runtime& self,
+                const std::string& agent_id,
+                std::vector<float> query_vec,
+                size_t k) {
+                 py::gil_scoped_release release;
+                 return self.storage_query(
+                     agent_id,
+                     std::span<const float>(query_vec), k);
+             },
+             py::arg("agent_id"), py::arg("query_vec"),
+             py::arg("k") = 10)
+        .def("storage_get",
+             [](cortex::Runtime& self,
+                const std::string& agent_id,
+                const std::string& id) -> py::bytes {
+                 std::vector<std::byte> data;
+                 {
+                     py::gil_scoped_release release;
+                     data = self.storage_get(agent_id, id);
+                 }
+                 return py::bytes(
+                     reinterpret_cast<const char*>(data.data()),
+                     data.size());
+             },
+             py::arg("agent_id"), py::arg("id"))
+        .def("storage_remove",
+             [](cortex::Runtime& self,
+                const std::string& agent_id,
+                const std::string& id) {
+                 py::gil_scoped_release release;
+                 self.storage_remove(agent_id, id);
+             },
+             py::arg("agent_id"), py::arg("id"))
+        .def("storage_exists",
+             [](cortex::Runtime& self, const std::string& id) {
+                 py::gil_scoped_release release;
+                 return self.storage_exists(id);
+             },
+             py::arg("id"))
+        .def("storage_save",
+             [](cortex::Runtime& self) {
+                 py::gil_scoped_release release;
+                 self.storage_save();
+             })
         .def("__repr__", [](const cortex::Runtime&) {
             return "<cortex.Runtime>";
         });
