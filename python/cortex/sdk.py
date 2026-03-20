@@ -90,14 +90,17 @@ class CortexClient:
     async def send(self, *, type: str, agent_id: str, **kwargs):
         """统一入口 — 按 type 路由到不同处理器
 
-        type="tool"  → C++ exec_tool()（需要 root，Cell 容器执行）
-        type="llm"   → C++ acquire/release 配额，实际调用留给调用者
-        type="state" → C++ get_agent_state()
+        type="tool"    → C++ exec_tool()（需要 root，Cell 容器执行）
+        type="llm"     → C++ acquire/release 配额，实际调用留给调用者
+        type="storage" → C++ StorageProxy（Engram 语义存取）
+        type="state"   → C++ get_agent_state()
         """
         if type == "tool":
             return await self._exec_tool(agent_id, **kwargs)
         elif type == "llm":
             return await self._manage_llm_slot(agent_id, **kwargs)
+        elif type == "storage":
+            return await self._storage_op(agent_id, **kwargs)
         elif type == "state":
             return self._get_state(agent_id)
         else:
@@ -170,6 +173,87 @@ class CortexClient:
             "total_tool_calls": state.total_tool_calls,
             "total_tool_time_us": state.total_tool_time_us,
         }
+
+    # ── 存储操作（Phase 6 — Engram） ──
+
+    async def _storage_op(self, agent_id: str, *,
+                          action: str, **kwargs) -> dict:
+        """存储路由 — 按 action 分发到不同操作
+
+        action="ingest"  → 写入文件
+        action="query"   → 语义搜索
+        action="get"     → 获取文件内容
+        action="remove"  → 删除文件
+        """
+        if action == "ingest":
+            return await self._storage_ingest(agent_id, **kwargs)
+        elif action == "query":
+            return await self._storage_query(agent_id, **kwargs)
+        elif action == "get":
+            return await self._storage_get(agent_id, **kwargs)
+        elif action == "remove":
+            return await self._storage_remove(agent_id, **kwargs)
+        else:
+            raise ValueError(f"Unknown storage action: {action}")
+
+    async def _storage_ingest(self, agent_id: str, *,
+                              id: str,
+                              path: str,
+                              content: bytes,
+                              embedding: list[float] | None = None,
+                              file_type: str = "") -> dict:
+        """文件写入 — 通过 C++ StorageProxy"""
+        loop = asyncio.get_running_loop()
+        if embedding is not None:
+            await loop.run_in_executor(
+                self._executor,
+                lambda: self._runtime.storage_ingest_with_vector(
+                    agent_id, id, path, content, embedding, file_type),
+            )
+        else:
+            await loop.run_in_executor(
+                self._executor,
+                lambda: self._runtime.storage_ingest(
+                    agent_id, id, path, content, file_type),
+            )
+        return {"ingested": True, "id": id}
+
+    async def _storage_query(self, agent_id: str, *,
+                             query_vec: list[float],
+                             k: int = 10) -> dict:
+        """语义搜索 — 通过 C++ StorageProxy"""
+        loop = asyncio.get_running_loop()
+        hits = await loop.run_in_executor(
+            self._executor,
+            lambda: self._runtime.storage_query(agent_id, query_vec, k),
+        )
+        return {
+            "hits": [
+                {"id": h.id, "score": h.score,
+                 "path": h.path, "summary": h.summary}
+                for h in hits
+            ]
+        }
+
+    async def _storage_get(self, agent_id: str, *,
+                           id: str) -> dict:
+        """获取文件内容 — 通过 C++ StorageProxy"""
+        loop = asyncio.get_running_loop()
+        data = await loop.run_in_executor(
+            self._executor,
+            lambda: self._runtime.storage_get(agent_id, id),
+        )
+        return {"id": id, "content": data}
+
+    async def _storage_remove(self, agent_id: str, *,
+                              id: str) -> dict:
+        """删除文件 — 通过 C++ StorageProxy"""
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            self._executor,
+            lambda: self._runtime.storage_remove(agent_id, id),
+        )
+        return {"removed": True, "id": id}
 
     # ── 生命周期 ──
 
