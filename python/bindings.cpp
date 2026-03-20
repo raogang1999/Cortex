@@ -8,6 +8,7 @@
 
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>           // std::string, std::vector 自动转换
+#include <pybind11/stl/filesystem.h> // std::filesystem::path 自动转换
 #include <pybind11/chrono.h>        // std::chrono::milliseconds 自动转换
 
 #include <cortex/agent_state_store.hpp>

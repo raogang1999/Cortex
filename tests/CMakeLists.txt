@@ -26,3 +26,8 @@ add_executable(test_lifecycle test_lifecycle.cpp)
 target_link_libraries(test_lifecycle PRIVATE cortex_core GTest::gtest_main)
 add_test(NAME test_lifecycle COMMAND test_lifecycle)
 set_tests_properties(test_lifecycle PROPERTIES LABELS "user-tests")
+
+add_executable(test_storage test_storage.cpp)
+target_link_libraries(test_storage PRIVATE cortex_core GTest::gtest_main)
+add_test(NAME test_storage COMMAND test_storage)
+set_tests_properties(test_storage PROPERTIES LABELS "user-tests")
