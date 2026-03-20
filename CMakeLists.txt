@@ -13,15 +13,20 @@ option(CORTEX_BUILD_EXAMPLES "Build Cortex learning examples" ON)
 option(CORTEX_BUILD_BENCHMARKS "Build Cortex benchmarks" OFF)
 option(CORTEX_BUILD_PYTHON "Build pybind11 Python binding" ON)
 
-# ---- 子库：关闭 Cell / Nexus 自身的测试和示例 ----
+# ---- 子库：关闭 Cell / Nexus / Engram 自身的测试和示例 ----
 set(CELL_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CELL_BUILD_LEARNING OFF CACHE BOOL "" FORCE)
 set(CELL_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(NEXUS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NEXUS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ENGRAM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ENGRAM_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
+set(ENGRAM_BUILD_BENCHMARKS OFF CACHE BOOL "" FORCE)
+set(ENGRAM_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(libs/cell)          # target: cell
 add_subdirectory(libs/nexus-async)   # target: nexus_async
+add_subdirectory(libs/engram)        # target: engram_engine
 
 # ---- nlohmann/json (header-only) ----
 include(FetchContent)
@@ -53,6 +58,7 @@ target_compile_features(cortex_core PUBLIC cxx_std_20)
 target_link_libraries(cortex_core
     PUBLIC cell
     PUBLIC nexus_async
+    PUBLIC engram_engine
     PRIVATE nlohmann_json::nlohmann_json
 )
 
