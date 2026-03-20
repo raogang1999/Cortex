@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] — 2026-03
+
+### Added — Engram Storage Manager 集成 (Phase 6)
+- `StorageProxy` C++ 适配层 — Cortex → Engram 存储桥接，管理 StorageEngine 生命周期
+- `StorageConfig` + `StorageHit` 数据类型通过 pybind11 暴露
+- Runtime 新增 `storage_ingest` / `storage_query` / `storage_get` / `storage_remove` / `storage_exists` / `storage_save` 方法，内置 ACL 检查
+- Python SDK `send(type="storage", action="ingest|query|get|remove")` 四种路由
+- `"storage"` 作为内置工具自动注册到 ToolRegistry，通过 `grant`/`revoke` 管理访问权限
+- C++ 测试 13 个 + Python 测试 22 个 → 总计 80 C++ + 132 Python = 212 测试
+- pybind11 新增 `pybind11/stl/filesystem.h` 支持 `std::filesystem::path` 自动转换
+
+### Build
+- Engram 作为 `libs/engram` symlink 子库（与 Cell、Nexus-Async 同级）
+- CMake: `add_subdirectory(libs/engram)` + `target_link_libraries(cortex_core PUBLIC engram_engine)`
+
 ## [0.3.0] — 2026-03
 
 ### Added — CellConfig 完整暴露 + Rootless + Agent File Demo
