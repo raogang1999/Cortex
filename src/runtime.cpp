@@ -30,7 +30,14 @@ Runtime::Runtime(RuntimeConfig config)
       cell_mgr_(std::make_unique<cell::CellManager>(config_.cell_options)),
       pool_(std::make_unique<nexus::async::ThreadPool>(config_.thread_pool_size)),
       executor_(std::make_unique<ToolExecutor>(*cell_mgr_, *pool_, registry_))
-{}
+{
+    // Register "storage" as a built-in tool for ACL management
+    ToolDescriptor storage_td;
+    storage_td.name = "storage";
+    storage_td.command_template = "__builtin__";
+    storage_td.concurrency = ToolConcurrency::Shared;
+    registry_.register_tool(std::move(storage_td));
+}
 
 Runtime::~Runtime() {
     if (running_.load(std::memory_order_relaxed)) {
