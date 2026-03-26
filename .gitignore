@@ -31,3 +31,6 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+
+# Documentation (internal)
+doc/
